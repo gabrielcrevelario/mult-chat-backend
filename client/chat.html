@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Chat</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        :root {
+            --bg: #f9fafb;
+            --card: #fff;
+            --muted: #6b7280;
+            --border: #e5e7eb;
+            --accent: #111827;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            font-family: system-ui, Arial, sans-serif;
+            color: #111827;
+        }
+
+        .app {
+            display: grid;
+            grid-template-columns: 260px 1fr;
+            height: 100vh;
+        }
+
+        .sidebar {
+            background: var(--card);
+            border-right: 1px solid var(--border);
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .me {
+            font-weight: 700;
+        }
+
+        .users {
+            flex: 1;
+            overflow: auto;
+            border-top: 1px solid var(--border);
+            padding-top: 10px;
+        }
+
+        .users h3 {
+            margin: 8px 0;
+            font-size: 14px;
+            color: var(--muted);
+        }
+
+        .users ul {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        .users li {
+            padding: 8px 6px;
+            border-radius: 8px;
+        }
+
+        .users li.me {
+            background: #eef2ff;
+        }
+
+        .main {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .header {
+            background: var(--card);
+            border-bottom: 1px solid var(--border);
+            padding: 14px 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .room {
+            font-weight: 700;
+        }
+
+        .log {
+            flex: 1;
+            padding: 16px;
+            overflow: auto;
+        }
+
+        .msg {
+            margin-bottom: 10px;
+        }
+
+        .msg .meta {
+            font-size: 12px;
+            color: var(--muted);
+        }
+
+        .msg .bubble {
+            background: var(--card);
+            border: 1px solid var(--border);
+            padding: 10px 12px;
+            border-radius: 10px;
+            display: inline-block;
+            max-width: 70%;
+        }
+
+        .msg.me .bubble {
+            background: #e0f2fe;
+            border-color: #bae6fd;
+        }
+
+        .system {
+            font-size: 12px;
+            color: var(--muted);
+            margin: 8px 0;
+        }
+
+        .composer {
+            background: var(--card);
+            border-top: 1px solid var(--border);
+            padding: 10px;
+            display: flex;
+            gap: 8px;
+        }
+
+        .composer input {
+            flex: 1;
+            padding: 12px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+        }
+
+        .composer button {
+            padding: 12px 16px;
+            border: 0;
+            border-radius: 10px;
+            background: var(--accent);
+            color: #fff;
+            font-weight: 700;
+            cursor: pointer;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="app">
+        <aside class="sidebar">
+            <div class="me">Você: <span id="meName">-</span></div>
+            <div class="users">
+                <h3>Online</h3>
+                <ul id="usersList"></ul>
+            </div>
+        </aside>
+
+        <section class="main">
+            <div class="header">
+                <div class="room">Sala: <strong>global</strong></div>
+                <button id="logoutBtn" title="Sair">Sair</button>
+            </div>
+
+            <div id="log" class="log"></div>
+
+            <form id="composer" class="composer">
+                <input id="events" type="text" placeholder="Digite sua mensagem..." autocomplete="off" required />
+                <button type="submit">Enviar</button>
+            </form>
+        </section>
+    </div>
+
+    <script>
+        // pega o nome salvo no login
+        const username = localStorage.getItem('chat:username');
+        if (!username) {
+            // se não tem nome, volta pro login
+            window.location.replace('login.html');
+        }
+        document.getElementById('meName').textContent = username;
+
+        // ajuste a URL do servidor Nest + Socket.IO conforme seu ambiente:
+        const socket = io('http://localhost:4000', {
+            transports: ['websocket', 'polling'],
+            // path: '/socket.io', // default; ative se tiver customizado no servidor
+            // withCredentials: true,
+        });
+
+        const log = document.getElementById('log');
+        const usersList = document.getElementById('usersList');
+
+        function addSystem(text) {
+            const div = document.createElement('div');
+            div.className = 'system';
+            div.textContent = text;
+            log.appendChild(div);
+            log.scrollTop = log.scrollHeight;
+        }
+
+        function addMsg(from, text) {
+            const wrap = document.createElement('div');
+            wrap.className = 'msg' + (from === username ? ' me' : '');
+            const meta = document.createElement('div');
+            meta.className = 'meta';
+            meta.textContent = from;
+            const bubble = document.createElement('div');
+            bubble.className = 'bubble';
+            bubble.textContent = text;
+            wrap.appendChild(meta);
+            wrap.appendChild(bubble);
+            log.appendChild(wrap);
+            log.scrollTop = log.scrollHeight;
+        }
+
+        function renderUsers(list) {
+            usersList.innerHTML = '';
+            list.forEach(u => {
+                const li = document.createElement('li');
+                li.textContent = u;
+                if (u === username) li.classList.add('me');
+                usersList.appendChild(li);
+            });
+        }
+
+        // ao conectar, envia o "join" com o nome
+        socket.on('connect', () => {
+            addSystem('✅ Conectado');
+            socket.emit('join', { name: username, room: 'global' });
+        });
+
+        // mensagens de chat (servidor deve emitir 'events' com { from, text })
+        socket.on('events', (payload) => {
+            // payload esperado: { from: string, text: string }
+            if (payload && payload.text) {
+                addMsg(payload.from || 'Anônimo', payload.text);
+            }
+        });
+
+        // eventos do sistema (ex.: entrou/saiu)
+        socket.on('system', (text) => addSystem(text));
+
+        // lista de usuários online (servidor deve emitir 'users' com string[])
+        socket.on('users', (arr) => Array.isArray(arr) && renderUsers(arr));
+
+        // enviar mensagem
+        const form = document.getElementById('composer');
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const input = document.getElementById('events');
+            const text = input.value.trim();
+            if (!text) return;
+            // envia para o servidor — padrão: sala "global"
+            socket.emit('events', { text });
+            // mostra localmente (opcional; o servidor também pode ecoar)
+            addMsg(username, text);
+            input.value = '';
+            input.focus();
+        });
+
+        // logout
+        document.getElementById('logoutBtn').addEventListener('click', () => {
+            localStorage.removeItem('chat:username');
+            window.location.replace('login.html');
+        });
+
+        // desconexões
+        socket.on('disconnect', (reason) => addSystem('❌ Desconectado: ' + reason));
+    </script>
+</body>
+
+</html>
